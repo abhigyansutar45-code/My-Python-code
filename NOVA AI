@@ -1,0 +1,968 @@
+from pathlib import Path
+import textwrap, zipfile, os
+
+root = Path("/mnt/data/NOVA_AI")
+files = {
+"main.py": r'''
+import sys
+from PySide6.QtWidgets import QApplication
+from config.settings import ensure_directories
+from database.db_manager import Database
+from ui.main_window import MainWindow
+from config.theme import APP_STYLE
+
+def main():
+    ensure_directories()
+    db = Database()
+    app = QApplication(sys.argv)
+    app.setApplicationName("NOVA AI")
+    app.setStyleSheet(APP_STYLE)
+    window = MainWindow(db)
+    window.show()
+    code = app.exec()
+    db.close()
+    sys.exit(code)
+
+if __name__ == "__main__":
+    main()
+''',
+"requirements.txt": """PySide6>=6.7
+python-dotenv>=1.0
+requests>=2.31
+openai>=1.30
+PyMuPDF>=1.24
+python-docx>=1.1
+pandas>=2.2
+matplotlib>=3.8
+pyttsx3>=2.90
+SpeechRecognition>=3.10
+PyAudio>=0.2.14
+Pillow>=10.0
+pyinstaller>=6.0
+""",
+".env.example": """# Copy this file to .env and add your own key.
+AI_PROVIDER=openai
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4o-mini
+""",
+"README.md": r'''
+# NOVA AI — Personal AI Assistant
+
+A modular Python desktop assistant for Windows 11 and VS Code. It includes a PySide6 GUI, SQLite chat/task/note storage, optional OpenAI chat, document extraction, speech utilities, safe desktop actions, and usage analytics.
+
+## Requirements
+- Python 3.12+
+- Windows 10/11 (other platforms may work, but voice dependencies vary)
+
+## Setup (Windows PowerShell)
+```powershell
+cd NOVA_AI
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+Edit `.env` and set `OPENAI_API_KEY` if you want live AI responses. Never share your `.env` file.
+
+## Run
+```powershell
+python main.py
+```
+
+Without an API key, the app remains usable for notes, tasks, local document extraction, chat history, and settings. AI chat clearly reports that provider configuration is required; it does not fabricate an answer.
+
+## Features
+- Multiple saved chat sessions; SQLite persistence
+- Optional OpenAI chat with conversation context
+- Background-thread AI requests so the UI stays responsive
+- PDF, TXT, DOCX and CSV text extraction
+- Local notes and task manager
+- Explicitly confirmed opening of websites/folders and file organization
+- Optional text-to-speech and speech recognition
+- Usage analytics and CSV export
+- Local data stored in `storage/nova.db`
+
+## Privacy
+Chats, notes, tasks, and extracted document text are stored locally. If you send a prompt to the configured AI provider, that prompt and included conversation context leave your computer and are subject to that provider's policies. The document screen extracts locally; it does not automatically upload documents. Only copy document text into chat if you choose to send it.
+
+## Build an executable
+```powershell
+pyinstaller --noconfirm --windowed --name NOVA_AI main.py
+```
+For a distributable build, test on a clean Windows machine and include the required runtime assets. PyInstaller output is in `dist/NOVA_AI/`.
+
+## Troubleshooting
+- `No module named PySide6`: activate the virtual environment and run `pip install -r requirements.txt`.
+- OpenAI configuration error: check `.env`, restart NOVA, and verify the API key/model access.
+- PDF extraction: scanned PDFs need OCR; this build extracts embedded text only.
+- Microphone errors: install a compatible PyAudio wheel/device driver. Voice input is optional.
+- If PowerShell blocks activation, use Command Prompt and run `.venv\\Scripts\\activate.bat`.
+
+## Project layout
+See the source folders. The database is created automatically on first launch.
+''',
+"config/__init__.py": "",
+"config/settings.py": r'''
+from pathlib import Path
+from dotenv import load_dotenv
+import os
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+APP_NAME = "NOVA AI"
+DB_PATH = BASE_DIR / "storage" / "nova.db"
+DOCUMENT_DIR = BASE_DIR / "storage" / "documents"
+IMAGE_DIR = BASE_DIR / "storage" / "generated_images"
+EXPORT_DIR = BASE_DIR / "storage" / "exports"
+LOG_DIR = BASE_DIR / "logs"
+
+def ensure_directories():
+    for path in (DB_PATH.parent, DOCUMENT_DIR, IMAGE_DIR, EXPORT_DIR, LOG_DIR):
+        path.mkdir(parents=True, exist_ok=True)
+
+def ai_config():
+    return {
+        "provider": os.getenv("AI_PROVIDER", "openai").strip().lower(),
+        "api_key": os.getenv("OPENAI_API_KEY", "").strip(),
+        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip(),
+    }
+''',
+"config/theme.py": r'''
+APP_STYLE = """
+QWidget { background: #0b1020; color: #e8ecf8; font-family: 'Segoe UI'; font-size: 10pt; }
+QMainWindow { background: #080d19; }
+QFrame#Sidebar { background: #0e1528; border-right: 1px solid #202b46; }
+QLabel#Brand { color: #ffffff; font-size: 21pt; font-weight: 800; letter-spacing: 2px; }
+QLabel#Muted { color: #9aa8c7; }
+QPushButton {
+ background: #17223b; color: #eaf0ff; border: 1px solid #2b3b60;
+ border-radius: 10px; padding: 10px 13px; text-align: left;
+}
+QPushButton:hover { background: #24365c; border-color: #687eff; }
+QPushButton#Primary { background: #6658e8; border: 0; font-weight: 700; text-align: center; }
+QPushButton#Primary:hover { background: #7a6dff; }
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit {
+ background: #111a2e; border: 1px solid #293858; border-radius: 9px;
+ padding: 10px; color: #f2f5ff; selection-background-color: #6257df;
+}
+QTextEdit#ChatView { background: #0b1222; border: 0; }
+QTabWidget::pane { border: 1px solid #263553; border-radius: 12px; }
+QTabBar::tab { background: #111a2e; padding: 10px 16px; margin: 3px; border-radius: 8px; }
+QTabBar::tab:selected { background: #5148b8; }
+QTableWidget { background: #10192c; gridline-color: #263553; border: 1px solid #263553; }
+QHeaderView::section { background: #182542; padding: 8px; border: 0; }
+QScrollBar:vertical { background: #0b1020; width: 10px; }
+QScrollBar::handle:vertical { background: #34466d; border-radius: 5px; }
+"""
+''',
+"database/__init__.py": "",
+"database/schema.py": r'''
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS conversations (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ title TEXT NOT NULL DEFAULT 'New conversation',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ role TEXT NOT NULL CHECK(role IN ('user','assistant','system')),
+ content TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS notes (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ title TEXT NOT NULL,
+ body TEXT NOT NULL DEFAULT '',
+ category TEXT NOT NULL DEFAULT 'General',
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS tasks (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ title TEXT NOT NULL,
+ details TEXT NOT NULL DEFAULT '',
+ priority TEXT NOT NULL DEFAULT 'Medium',
+ due_date TEXT,
+ completed INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS documents (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ filename TEXT NOT NULL,
+ char_count INTEGER NOT NULL DEFAULT 0,
+ added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS preferences (
+ key TEXT PRIMARY KEY,
+ value TEXT NOT NULL
+);
+"""
+''',
+"database/db_manager.py": r'''
+import sqlite3
+from config.settings import DB_PATH
+from database.schema import SCHEMA
+
+class Database:
+    def __init__(self, path=DB_PATH):
+        self.conn = sqlite3.connect(str(path), check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    def execute(self, sql, params=()):
+        cur = self.conn.execute(sql, params)
+        self.conn.commit()
+        return cur
+
+    def rows(self, sql, params=()):
+        return self.conn.execute(sql, params).fetchall()
+
+    def scalar(self, sql, params=()):
+        row = self.conn.execute(sql, params).fetchone()
+        return row[0] if row else 0
+
+    def close(self):
+        self.conn.close()
+
+    def new_conversation(self, title="New conversation"):
+        cur = self.execute("INSERT INTO conversations(title) VALUES(?)", (title,))
+        return cur.lastrowid
+
+    def add_message(self, conversation_id, role, content):
+        self.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?,?,?)",
+                     (conversation_id, role, content))
+        self.execute("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (conversation_id,))
+
+    def conversation_messages(self, conversation_id, limit=30):
+        return self.rows("""SELECT role,content FROM messages WHERE conversation_id=?
+                            ORDER BY id DESC LIMIT ?""", (conversation_id, limit))[::-1]
+''',
+"core/__init__.py": "",
+"core/ai_providers.py": r'''
+from openai import OpenAI
+from config.settings import ai_config
+
+class AIConfigurationError(RuntimeError):
+    pass
+
+class OpenAIProvider:
+    def __init__(self):
+        cfg = ai_config()
+        if cfg["provider"] != "openai":
+            raise AIConfigurationError("Currently configured provider is not supported by this build.")
+        if not cfg["api_key"]:
+            raise AIConfigurationError("OpenAI API key is missing. Add OPENAI_API_KEY to your .env file and restart NOVA.")
+        self.client = OpenAI(api_key=cfg["api_key"], timeout=45.0)
+        self.model = cfg["model"]
+
+    def respond(self, messages):
+        result = self.client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            temperature=0.7,
+        )
+        return result.choices[0].message.content or ""
+''',
+"core/ai_engine.py": r'''
+from core.ai_providers import OpenAIProvider
+
+SYSTEM_PROMPT = (
+    "You are NOVA, a helpful personal AI assistant. Be clear, accurate, and practical. "
+    "If you are uncertain, say so. Never claim to have performed actions you have not performed."
+)
+
+class AIEngine:
+    def reply(self, history):
+        provider = OpenAIProvider()
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages.extend(history)
+        return provider.respond(messages)
+''',
+"core/memory_engine.py": r'''
+class MemoryEngine:
+    def __init__(self, db):
+        self.db = db
+
+    def save_preference(self, key, value):
+        self.db.execute("INSERT INTO preferences(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    def preferences(self):
+        return self.db.rows("SELECT key,value FROM preferences ORDER BY key")
+
+    def delete_preference(self, key):
+        self.db.execute("DELETE FROM preferences WHERE key=?", (key,))
+''',
+"core/document_engine.py": r'''
+from pathlib import Path
+import csv
+
+SUPPORTED = {".pdf", ".txt", ".docx", ".csv"}
+
+def extract_text(path):
+    path = Path(path)
+    if not path.is_file() or path.suffix.lower() not in SUPPORTED:
+        raise ValueError("Choose an existing PDF, TXT, DOCX, or CSV file.")
+    suffix = path.suffix.lower()
+    if suffix == ".txt":
+        return path.read_text(encoding="utf-8", errors="replace")
+    if suffix == ".pdf":
+        import fitz
+        with fitz.open(path) as doc:
+            return "\\n".join(page.get_text() for page in doc)
+    if suffix == ".docx":
+        from docx import Document
+        doc = Document(path)
+        return "\\n".join(p.text for p in doc.paragraphs)
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        return "\\n".join(", ".join(row) for row in csv.reader(f))
+''',
+"core/voice_engine.py": r'''
+class VoiceEngine:
+    def speak(self, text, rate=175):
+        try:
+            import pyttsx3
+            engine = pyttsx3.init()
+            engine.setProperty("rate", int(rate))
+            engine.say(text)
+            engine.runAndWait()
+        except Exception as exc:
+            raise RuntimeError(f"Text-to-speech is unavailable: {exc}") from exc
+
+    def listen(self, timeout=5, phrase_time_limit=12):
+        try:
+            import speech_recognition as sr
+            recognizer = sr.Recognizer()
+            with sr.Microphone() as source:
+                recognizer.adjust_for_ambient_noise(source, duration=0.5)
+                audio = recognizer.listen(source, timeout=timeout, phrase_time_limit=phrase_time_limit)
+            return recognizer.recognize_google(audio)
+        except Exception as exc:
+            raise RuntimeError(f"Voice input is unavailable: {exc}") from exc
+''',
+"core/automation_engine.py": r'''
+import os
+import webbrowser
+from pathlib import Path
+
+ALLOWED_SCHEMES = ("https://", "http://")
+
+def open_website(url):
+    url = url.strip()
+    if not url.startswith(ALLOWED_SCHEMES):
+        raise ValueError("Only http:// and https:// website addresses are allowed.")
+    webbrowser.open(url)
+
+def open_folder(path):
+    target = Path(path).expanduser().resolve()
+    if not target.exists() or not target.is_dir():
+        raise ValueError("Folder does not exist.")
+    if os.name == "nt":
+        os.startfile(str(target))
+    else:
+        import subprocess
+        subprocess.Popen(["xdg-open", str(target)])
+''',
+"modules/__init__.py": "",
+"modules/chat.py": r'''
+from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+
+class WorkerSignals(QObject):
+    finished = Signal(str)
+    error = Signal(str)
+
+class AIWorker(QRunnable):
+    def __init__(self, engine, history):
+        super().__init__()
+        self.engine, self.history = engine, history
+        self.signals = WorkerSignals()
+
+    def run(self):
+        try:
+            self.signals.finished.emit(self.engine.reply(self.history))
+        except Exception as exc:
+            self.signals.error.emit(str(exc))
+
+class ChatController:
+    def __init__(self, db):
+        self.db = db
+        self.thread_pool = QThreadPool.globalInstance()
+''',
+"modules/voice.py": r'''
+from core.voice_engine import VoiceEngine
+
+class VoiceController:
+    def __init__(self):
+        self.engine = VoiceEngine()
+
+    def listen(self):
+        return self.engine.listen()
+
+    def speak(self, text):
+        self.engine.speak(text)
+''',
+"modules/documents.py": r'''
+from core.document_engine import extract_text
+
+class DocumentController:
+    def __init__(self, db):
+        self.db = db
+
+    def import_document(self, path):
+        text = extract_text(path)
+        self.db.execute("INSERT INTO documents(filename,char_count) VALUES(?,?)",
+                        (path, len(text)))
+        return text
+''',
+"modules/productivity.py": r'''
+class ProductivityController:
+    def __init__(self, db):
+        self.db = db
+
+    def add_note(self, title, body, category="General"):
+        self.db.execute("INSERT INTO notes(title,body,category) VALUES(?,?,?)",
+                        (title.strip(), body, category.strip() or "General"))
+
+    def add_task(self, title, details="", priority="Medium", due_date=None):
+        if not title.strip():
+            raise ValueError("Task title is required.")
+        self.db.execute("INSERT INTO tasks(title,details,priority,due_date) VALUES(?,?,?,?)",
+                        (title.strip(), details, priority, due_date))
+
+    def set_task_complete(self, task_id, completed):
+        self.db.execute("UPDATE tasks SET completed=? WHERE id=?", (int(completed), task_id))
+''',
+"modules/image_studio.py": r'''
+from pathlib import Path
+from config.settings import IMAGE_DIR
+
+class ImageStudio:
+    def __init__(self):
+        self.output_dir = IMAGE_DIR
+
+    def save_image(self, source_path):
+        source = Path(source_path)
+        if not source.is_file():
+            raise ValueError("Image file does not exist.")
+        from PIL import Image
+        with Image.open(source) as img:
+            destination = self.output_dir / source.name
+            img.convert("RGB").save(destination, quality=95)
+        return destination
+
+    @staticmethod
+    def provider_status():
+        return "Image generation provider is not configured. You can import and manage local images."
+''',
+"modules/analytics.py": r'''
+class Analytics:
+    def __init__(self, db):
+        self.db = db
+
+    def summary(self):
+        return {
+            "conversations": self.db.scalar("SELECT COUNT(*) FROM conversations"),
+            "messages": self.db.scalar("SELECT COUNT(*) FROM messages"),
+            "documents": self.db.scalar("SELECT COUNT(*) FROM documents"),
+            "tasks_completed": self.db.scalar("SELECT COUNT(*) FROM tasks WHERE completed=1"),
+            "tasks_total": self.db.scalar("SELECT COUNT(*) FROM tasks"),
+        }
+
+    def daily_messages(self):
+        return self.db.rows("""SELECT date(created_at) AS day, COUNT(*) AS total
+                               FROM messages GROUP BY date(created_at)
+                               ORDER BY day DESC LIMIT 7""")
+''',
+"modules/settings.py": r'''
+from core.memory_engine import MemoryEngine
+from config.settings import ai_config
+
+class SettingsController:
+    def __init__(self, db):
+        self.memory = MemoryEngine(db)
+
+    def provider_status(self):
+        cfg = ai_config()
+        return f"Provider: {cfg['provider']} | Model: {cfg['model']} | API key: {'configured' if cfg['api_key'] else 'missing'}"
+''',
+"ui/__init__.py": "",
+"ui/components.py": r'''
+from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel
+
+class StatCard(QFrame):
+    def __init__(self, title, value):
+        super().__init__()
+        self.setStyleSheet("QFrame{background:#121d34;border:1px solid #293858;border-radius:14px;}")
+        layout = QVBoxLayout(self)
+        label = QLabel(title)
+        label.setStyleSheet("color:#9aa8c7;")
+        number = QLabel(str(value))
+        number.setStyleSheet("font-size:24pt;font-weight:800;color:#a99cff;")
+        layout.addWidget(label)
+        layout.addWidget(number)
+''',
+"ui/sidebar.py": r'''
+from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel, QPushButton
+
+class Sidebar(QFrame):
+    def __init__(self, navigate):
+        super().__init__()
+        self.setObjectName("Sidebar")
+        self.setFixedWidth(215)
+        layout = QVBoxLayout(self)
+        brand = QLabel("✦ NOVA AI")
+        brand.setObjectName("Brand")
+        layout.addWidget(brand)
+        subtitle = QLabel("PERSONAL AI SYSTEM")
+        subtitle.setObjectName("Muted")
+        layout.addWidget(subtitle)
+        layout.addSpacing(20)
+        for label, page in [
+            ("＋  New Chat", "chat"), ("◈  AI Assistant", "chat"),
+            ("◉  Voice Assistant", "voice"), ("▤  File Intelligence", "documents"),
+            ("▧  Image Studio", "images"), ("✓  Productivity", "productivity"),
+            ("⌘  Automation", "automation"), ("▥  Analytics", "analytics"),
+            ("⚙  Settings", "settings"), ("ⓘ  About NOVA", "about")
+        ]:
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, p=page: navigate(p))
+            layout.addWidget(button)
+        layout.addStretch()
+        footer = QLabel("NOVA AI  •  LOCAL WORKSPACE")
+        footer.setObjectName("Muted")
+        layout.addWidget(footer)
+''',
+"ui/dashboard.py": r'''
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+from ui.components import StatCard
+from modules.analytics import Analytics
+
+class Dashboard(QWidget):
+    def __init__(self, db):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        title = QLabel("Your command center")
+        title.setStyleSheet("font-size:22pt;font-weight:800;")
+        layout.addWidget(title)
+        sub = QLabel("A live overview of your local NOVA workspace.")
+        sub.setObjectName("Muted")
+        layout.addWidget(sub)
+        stats = Analytics(db).summary()
+        row = QHBoxLayout()
+        for name, value in [
+            ("Conversations", stats["conversations"]), ("Messages", stats["messages"]),
+            ("Documents", stats["documents"]), ("Completed tasks", stats["tasks_completed"])
+        ]:
+            row.addWidget(StatCard(name, value))
+        layout.addLayout(row)
+        layout.addStretch()
+''',
+"ui/chat_interface.py": r'''
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QLabel, QMessageBox
+from PySide6.QtCore import Qt
+from modules.chat import AIWorker
+from core.ai_engine import AIEngine
+
+class ChatInterface(QWidget):
+    def __init__(self, db, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.conversation_id = None
+        self.setLayout(QVBoxLayout())
+        layout = self.layout()
+        header = QHBoxLayout()
+        title = QLabel("NOVA Assistant")
+        title.setStyleSheet("font-size:20pt;font-weight:800;")
+        self.status = QLabel("Ready")
+        self.status.setObjectName("Muted")
+        clear = QPushButton("Clear conversation")
+        clear.clicked.connect(self.new_chat)
+        header.addWidget(title); header.addStretch(); header.addWidget(self.status); header.addWidget(clear)
+        layout.addLayout(header)
+        self.view = QTextEdit()
+        self.view.setObjectName("ChatView")
+        self.view.setReadOnly(True)
+        layout.addWidget(self.view, 1)
+        bar = QHBoxLayout()
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Message NOVA…")
+        self.input.returnPressed.connect(self.send)
+        send = QPushButton("Send  ➤")
+        send.setObjectName("Primary")
+        send.clicked.connect(self.send)
+        bar.addWidget(self.input, 1); bar.addWidget(send)
+        layout.addLayout(bar)
+        self.new_chat()
+
+    def new_chat(self):
+        self.conversation_id = self.db.new_conversation()
+        self.view.clear()
+        self.view.append("<h2>Welcome to NOVA AI</h2><p style='color:#9aa8c7'>Ask a question, plan your day, or explore an idea.</p>")
+
+    def load_conversation(self, conversation_id):
+        self.conversation_id = conversation_id
+        self.view.clear()
+        for msg in self.db.conversation_messages(conversation_id):
+            self._append(msg["role"], msg["content"])
+
+    def _append(self, role, content):
+        safe = (content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\n", "<br>"))
+        color = "#a99cff" if role == "assistant" else "#67c8ff"
+        self.view.append(f"<p><b style='color:{color}'>{role.title()}</b><br>{safe}</p>")
+
+    def send(self):
+        prompt = self.input.text().strip()
+        if not prompt:
+            return
+        self.input.clear()
+        self.db.add_message(self.conversation_id, "user", prompt)
+        self._append("user", prompt)
+        history = [dict(role=m["role"], content=m["content"])
+                   for m in self.db.conversation_messages(self.conversation_id)]
+        self.status.setText("Thinking…")
+        self.input.setEnabled(False)
+        self.worker = AIWorker(AIEngine(), history)
+        self.worker.signals.finished.connect(self.on_reply)
+        self.worker.signals.error.connect(self.on_error)
+        from PySide6.QtCore import QThreadPool
+        QThreadPool.globalInstance().start(self.worker)
+
+    def on_reply(self, answer):
+        self.db.add_message(self.conversation_id, "assistant", answer)
+        self._append("assistant", answer)
+        self.status.setText("Ready")
+        self.input.setEnabled(True)
+        self.input.setFocus()
+
+    def on_error(self, error):
+        self._append("assistant", "I couldn't complete that request: " + error)
+        self.status.setText("Needs attention")
+        self.input.setEnabled(True)
+''',
+"ui/dialogs.py": r'''
+from PySide6.QtWidgets import QMessageBox
+
+def confirm(parent, title, message):
+    return QMessageBox.question(parent, title, message,
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+def info(parent, title, message):
+    QMessageBox.information(parent, title, message)
+''',
+"ui/main_window.py": r'''
+import csv
+from pathlib import Path
+from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QStackedWidget,
+    QVBoxLayout, QLabel, QPushButton, QFileDialog, QInputDialog, QMessageBox,
+    QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QLineEdit, QComboBox,
+    QFormLayout, QTabWidget, QCheckBox)
+from PySide6.QtCore import Qt
+from config.settings import EXPORT_DIR, DOCUMENT_DIR, ai_config
+from ui.sidebar import Sidebar
+from ui.dashboard import Dashboard
+from ui.chat_interface import ChatInterface
+from ui.dialogs import confirm, info
+from modules.documents import DocumentController
+from modules.productivity import ProductivityController
+from modules.analytics import Analytics
+from modules.settings import SettingsController
+from modules.voice import VoiceController
+from core import automation_engine
+
+class MainWindow(QMainWindow):
+    def __init__(self, db):
+        super().__init__()
+        self.db = db
+        self.setWindowTitle("NOVA AI — Personal AI Operating System")
+        self.resize(1400, 880)
+        self.setMinimumSize(1050, 680)
+        self.productivity = ProductivityController(db)
+        self.documents = DocumentController(db)
+        self.voice = VoiceController()
+        self.settings_controller = SettingsController(db)
+        root = QWidget()
+        outer = QHBoxLayout(root)
+        self.stack = QStackedWidget()
+        self.pages = {}
+        self.sidebar = Sidebar(self.navigate)
+        outer.addWidget(self.sidebar)
+        outer.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+        self._add_page("chat", ChatInterface(db))
+        self._add_page("home", Dashboard(db))
+        self._add_page("documents", self.documents_page())
+        self._add_page("productivity", self.productivity_page())
+        self._add_page("voice", self.voice_page())
+        self._add_page("automation", self.automation_page())
+        self._add_page("images", self.images_page())
+        self._add_page("analytics", self.analytics_page())
+        self._add_page("settings", self.settings_page())
+        self._add_page("about", self.about_page())
+        self.navigate("home")
+
+    def _add_page(self, name, widget):
+        self.pages[name] = widget
+        self.stack.addWidget(widget)
+
+    def navigate(self, name):
+        if name == "chat":
+            self.pages["chat"].new_chat()
+        self.stack.setCurrentWidget(self.pages.get(name, self.pages["home"]))
+
+    def documents_page(self):
+        w = QWidget(); l = QVBoxLayout(w)
+        l.addWidget(self.heading("File Intelligence"))
+        l.addWidget(QLabel("Extract text locally from PDF, TXT, DOCX and CSV. Nothing is uploaded automatically."))
+        self.doc_text = QTextEdit(); self.doc_text.setPlaceholderText("Extracted document text appears here…")
+        self.doc_text.setReadOnly(True)
+        btn = QPushButton("＋ Import document"); btn.setObjectName("Primary")
+        btn.clicked.connect(self.import_document)
+        l.addWidget(btn); l.addWidget(self.doc_text, 1)
+        ask = QPushButton("Ask NOVA about this text")
+        ask.clicked.connect(self.ask_about_document)
+        l.addWidget(ask)
+        return w
+
+    def import_document(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Select document", str(Path.home()),
+            "Documents (*.pdf *.txt *.docx *.csv)")
+        if not path: return
+        try:
+            text = self.documents.import_document(path)
+            self.doc_text.setPlainText(text[:150000])
+            info(self, "Imported", f"Extracted {len(text):,} characters locally.")
+        except Exception as exc:
+            info(self, "Import error", str(exc))
+
+    def ask_about_document(self):
+        text = self.doc_text.toPlainText().strip()
+        if not text:
+            info(self, "No document", "Import a document first."); return
+        chat = self.pages["chat"]
+        chat.new_chat()
+        chat.input.setText("Please summarize and explain this document.\\n\\n" + text[:12000])
+        self.navigate_without_reset("chat")
+        chat.send()
+
+    def navigate_without_reset(self, name):
+        self.stack.setCurrentWidget(self.pages[name])
+
+    def productivity_page(self):
+        w = QWidget(); l = QVBoxLayout(w)
+        l.addWidget(self.heading("Productivity Center"))
+        tabs = QTabWidget()
+        # Notes tab
+        notes = QWidget(); nl = QVBoxLayout(notes)
+        self.note_title = QLineEdit(); self.note_title.setPlaceholderText("Note title")
+        self.note_body = QTextEdit(); self.note_body.setPlaceholderText("Write your note…")
+        save_note = QPushButton("Save note"); save_note.setObjectName("Primary")
+        save_note.clicked.connect(self.save_note)
+        self.notes_table = QTableWidget(0, 3); self.notes_table.setHorizontalHeaderLabels(["Title","Category","Updated"])
+        self.notes_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        nl.addWidget(self.note_title); nl.addWidget(self.note_body); nl.addWidget(save_note); nl.addWidget(self.notes_table)
+        # Tasks tab
+        tasks = QWidget(); tl = QVBoxLayout(tasks)
+        self.task_title = QLineEdit(); self.task_title.setPlaceholderText("Task title")
+        self.task_details = QLineEdit(); self.task_details.setPlaceholderText("Details (optional)")
+        self.task_priority = QComboBox(); self.task_priority.addItems(["Low","Medium","High"])
+        self.task_due = QLineEdit(); self.task_due.setPlaceholderText("Due date: YYYY-MM-DD (optional)")
+        add_task = QPushButton("Add task"); add_task.setObjectName("Primary"); add_task.clicked.connect(self.add_task)
+        self.tasks_table = QTableWidget(0, 5); self.tasks_table.setHorizontalHeaderLabels(["Done","Task","Priority","Due","ID"])
+        self.tasks_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        complete = QPushButton("Toggle selected task complete"); complete.clicked.connect(self.toggle_task)
+        tl.addWidget(self.task_title); tl.addWidget(self.task_details); tl.addWidget(self.task_priority)
+        tl.addWidget(self.task_due); tl.addWidget(add_task); tl.addWidget(self.tasks_table); tl.addWidget(complete)
+        tabs.addTab(notes, "Smart Notes"); tabs.addTab(tasks, "Task Manager")
+        l.addWidget(tabs)
+        self.refresh_productivity()
+        return w
+
+    def save_note(self):
+        title = self.note_title.text().strip()
+        if not title: info(self, "Missing title", "Enter a note title."); return
+        self.productivity.add_note(title, self.note_body.toPlainText())
+        self.note_title.clear(); self.note_body.clear(); self.refresh_productivity()
+
+    def add_task(self):
+        try:
+            due = self.task_due.text().strip() or None
+            if due:
+                from datetime import date
+                date.fromisoformat(due)
+            self.productivity.add_task(self.task_title.text(), self.task_details.text(),
+                                       self.task_priority.currentText(), due)
+            self.task_title.clear(); self.task_details.clear(); self.task_due.clear()
+            self.refresh_productivity()
+        except Exception as exc: info(self, "Task error", str(exc))
+
+    def toggle_task(self):
+        row = self.tasks_table.currentRow()
+        if row < 0: info(self, "Select task", "Select a task row first."); return
+        task_id = int(self.tasks_table.item(row, 4).text())
+        current = self.db.scalar("SELECT completed FROM tasks WHERE id=?", (task_id,))
+        self.productivity.set_task_complete(task_id, not current)
+        self.refresh_productivity()
+
+    def refresh_productivity(self):
+        if not hasattr(self, "notes_table"): return
+        notes = self.db.rows("SELECT title,category,updated_at FROM notes ORDER BY id DESC")
+        self.notes_table.setRowCount(len(notes))
+        for r, item in enumerate(notes):
+            for c, key in enumerate(("title","category","updated_at")):
+                self.notes_table.setItem(r,c,QTableWidgetItem(str(item[key])))
+        tasks = self.db.rows("SELECT id,title,priority,due_date,completed FROM tasks ORDER BY completed,due_date")
+        self.tasks_table.setRowCount(len(tasks))
+        for r, item in enumerate(tasks):
+            values = ["✓" if item["completed"] else "○", item["title"], item["priority"], item["due_date"] or "—", str(item["id"])]
+            for c, value in enumerate(values): self.tasks_table.setItem(r,c,QTableWidgetItem(value))
+
+    def voice_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("Voice Intelligence"))
+        l.addWidget(QLabel("Voice features depend on microphone and audio-device support on this computer."))
+        self.voice_text=QTextEdit(); self.voice_text.setPlaceholderText("Recognized speech or text to speak…")
+        listen=QPushButton("🎙 Start listening"); listen.setObjectName("Primary"); listen.clicked.connect(self.listen_voice)
+        speak=QPushButton("Speak text"); speak.clicked.connect(self.speak_voice)
+        l.addWidget(self.voice_text); l.addWidget(listen); l.addWidget(speak); l.addStretch()
+        return w
+
+    def listen_voice(self):
+        try: self.voice_text.setPlainText(self.voice.listen())
+        except Exception as exc: info(self,"Voice input unavailable",str(exc))
+
+    def speak_voice(self):
+        text=self.voice_text.toPlainText().strip()
+        if not text: info(self,"No text","Enter text to speak."); return
+        try: self.voice.speak(text)
+        except Exception as exc: info(self,"Speech unavailable",str(exc))
+
+    def automation_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("Safe Automation"))
+        l.addWidget(QLabel("NOVA only performs these explicit, user-approved actions. It does not run arbitrary terminal commands."))
+        url=QLineEdit(); url.setPlaceholderText("https://example.com")
+        open_url=QPushButton("Open website"); open_url.clicked.connect(lambda: self.open_site(url.text()))
+        folder=QLineEdit(); folder.setPlaceholderText("Folder path")
+        choose=QPushButton("Choose folder"); choose.clicked.connect(lambda: folder.setText(QFileDialog.getExistingDirectory(self,"Choose folder")))
+        open_folder=QPushButton("Open folder"); open_folder.clicked.connect(lambda: self.open_folder_action(folder.text()))
+        l.addWidget(url); l.addWidget(open_url); l.addWidget(folder); l.addWidget(choose); l.addWidget(open_folder); l.addStretch()
+        return w
+
+    def open_site(self, url):
+        try:
+            if confirm(self,"Confirm website","Open this website?\\n"+url): automation_engine.open_website(url)
+        except Exception as exc: info(self,"Cannot open website",str(exc))
+
+    def open_folder_action(self, path):
+        try:
+            if confirm(self,"Confirm folder","Open this folder?\\n"+path): automation_engine.open_folder(path)
+        except Exception as exc: info(self,"Cannot open folder",str(exc))
+
+    def images_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("Image Studio"))
+        l.addWidget(QLabel("Image generation requires a separately configured image provider. This workspace can import and preserve local images."))
+        btn=QPushButton("Import image"); btn.clicked.connect(self.import_image)
+        self.image_status=QLabel("No image selected.")
+        l.addWidget(btn); l.addWidget(self.image_status); l.addStretch()
+        return w
+
+    def import_image(self):
+        path,_=QFileDialog.getOpenFileName(self,"Import image",str(Path.home()),"Images (*.png *.jpg *.jpeg *.webp)")
+        if not path:return
+        try:
+            from modules.image_studio import ImageStudio
+            saved=ImageStudio().save_image(path)
+            self.image_status.setText(f"Saved local copy: {saved}")
+        except Exception as exc: info(self,"Image error",str(exc))
+
+    def analytics_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("Workspace Analytics"))
+        self.analytics_labels=[]
+        stats=Analytics(self.db).summary()
+        for key,value in stats.items():
+            label=QLabel(f"{key.replace('_',' ').title()}:  {value}")
+            label.setStyleSheet("font-size:15pt;padding:10px;background:#121d34;border-radius:10px;")
+            l.addWidget(label); self.analytics_labels.append(label)
+        export=QPushButton("Export analytics CSV"); export.clicked.connect(self.export_analytics)
+        l.addWidget(export); l.addStretch()
+        return w
+
+    def export_analytics(self):
+        path,_=QFileDialog.getSaveFileName(self,"Export analytics",str(EXPORT_DIR/"nova_analytics.csv"),"CSV (*.csv)")
+        if not path:return
+        stats=Analytics(self.db).summary()
+        try:
+            with open(path,"w",newline="",encoding="utf-8") as f:
+                writer=csv.writer(f); writer.writerow(["Metric","Value"]); writer.writerows(stats.items())
+            info(self,"Export complete",f"Saved to {path}")
+        except Exception as exc: info(self,"Export error",str(exc))
+
+    def settings_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("Settings & Privacy"))
+        status=QLabel(self.settings_controller.provider_status()); status.setWordWrap(True)
+        l.addWidget(status)
+        l.addWidget(QLabel("To configure AI, edit the .env file in your project folder. API keys are never displayed here."))
+        l.addWidget(QLabel("Local database: storage/nova.db"))
+        memory=QLabel("Saved preferences")
+        l.addWidget(memory)
+        for item in self.settings_controller.memory.preferences():
+            l.addWidget(QLabel(f"{item['key']}: {item['value']}"))
+        key=QLineEdit(); key.setPlaceholderText("Preference name")
+        val=QLineEdit(); val.setPlaceholderText("Preference value")
+        save=QPushButton("Save preference"); save.clicked.connect(lambda: self.save_preference(key.text(),val.text()))
+        l.addWidget(key); l.addWidget(val); l.addWidget(save)
+        clear=QPushButton("Clear all local data…")
+        clear.clicked.connect(self.clear_data)
+        l.addWidget(clear); l.addStretch()
+        return w
+
+    def save_preference(self,key,value):
+        if not key.strip() or not value.strip(): info(self,"Missing information","Enter both fields."); return
+        self.settings_controller.memory.save_preference(key.strip(),value.strip())
+        info(self,"Saved","Preference saved locally. Reopen Settings to refresh the list.")
+
+    def clear_data(self):
+        if not confirm(self,"Delete local data","This permanently clears conversations, messages, notes, tasks, documents and preferences. Continue?"): return
+        for table in ("messages","conversations","notes","tasks","documents","preferences"):
+            self.db.execute(f"DELETE FROM {table}")
+        info(self,"Cleared","Local database records were cleared. Restart NOVA to refresh all views.")
+
+    def about_page(self):
+        w=QWidget(); l=QVBoxLayout(w); l.addWidget(self.heading("About NOVA AI"))
+        l.addWidget(QLabel("NOVA AI is a local-first personal productivity assistant built with Python and PySide6."))
+        l.addWidget(QLabel("Version 1.0 • Modular architecture • SQLite local storage"))
+        l.addStretch(); return w
+
+    @staticmethod
+    def heading(text):
+        label=QLabel(text); label.setStyleSheet("font-size:23pt;font-weight:800;padding:8px 0;")
+        return label
+''',
+}
+
+for rel, content in files.items():
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(textwrap.dedent(content).lstrip(), encoding="utf-8")
+
+# package marker files and storage placeholders
+for rel in ["assets/icons/.gitkeep", "assets/images/.gitkeep", "assets/fonts/.gitkeep",
+            "storage/documents/.gitkeep", "storage/generated_images/.gitkeep",
+            "storage/exports/.gitkeep", "logs/.gitkeep"]:
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("", encoding="utf-8")
+
+zip_path = Path("/mnt/data/NOVA_AI_VS_Code_Project.zip")
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+    for p in root.rglob("*"):
+        if p.is_file():
+            zf.write(p, Path("NOVA_AI") / p.relative_to(root))
+
+print(f"Created project with {len(files)} source/config/documentation files.")
+print(f"ZIP: {zip_path}")
